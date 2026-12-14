@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chess coach</title>
+<meta name="description" content="A free chess training website: endless adaptive puzzles, a redo queue, best-move grading, famous-player style bots, Stockfish practice with a blunder check, full game review with a coach, an opening trainer, endgame drills, a player profile and a daily plan.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="lib/chessground.base.css">
+<link rel="stylesheet" href="lib/chessground.brown.css">
+<link rel="stylesheet" href="lib/chessground.cburnett.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top"><div class="top-in"><a class="brand" href="#home"><i><b></b><b></b><b></b><b></b></i>Chess coach</a><nav id="nav" aria-label="Main"></nav></div></header>
+<main id="main"><div class="loading"><h1>Chess coach</h1><p class="muted">Loading your training…</p></div></main>
+<footer>Free and private: everything runs in your browser. Puzzles from the Lichess database (CC0), engine by Stockfish.</footer>
+<script type="importmap">{"imports":{"chess.js":"./lib/chess.js","@lichess-org/chessground":"./lib/chessground.min.js"}}</script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
