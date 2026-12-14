@@ -3,7 +3,7 @@ import { Chess } from 'chess.js';
 import { makeBoard } from './board.js';
 import { S, save, logDay, today } from './store.js';
 import { esc, toast, dialog, sound } from './ui.js';
-import { analyse, cancel, scoreCp, winPct, fmtScore } from './engine.js';
+import { analyse, cancel, scoreCp, winPct, fmtScore, reviewEngine, strongLoaded } from './engine.js';
 import { explainBad, explainGood, hintFor, moveFacts, motifOf, sanOf, sanLine3, VAL, PNAME, MOTIF_NAMES } from './explain.js';
 import { openingName, isBook, loadOpenings } from './openings.js';
 import { taskProgress } from './daily.js';
@@ -83,6 +83,9 @@ export async function analyseGame(g, onProgress, tag = 'rev') {
   const depth = S().settings.analysisDepth || 16;
   const N = plies.length;
   const ev = [], best = [], pv = [], gap = [];
+  const useStrong = !!S().settings.strongEngine;
+  if (useStrong && !strongLoaded()) onProgress && onProgress(0, N + 1, 'Downloading the full-strength engine (about 95 MB, only the first time)…');
+  const eng = await reviewEngine(useStrong);
   for (let i = 0; i <= N; i++) {
     const fen = i < N ? plies[i].before : plies[N - 1].after;
     const turn = fen.split(' ')[1];
@@ -90,7 +93,7 @@ export async function analyseGame(g, onProgress, tag = 'rev') {
     if (c.isGameOver()) {
       ev[i] = c.isCheckmate() ? (turn === 'w' ? -10000 : 10000) : 0; best[i] = ''; pv[i] = ''; gap[i] = 0;
     } else {
-      const r = await analyse(fen, { depth, multipv: 2, tag });
+      const r = await eng.analyse(fen, { depth, multipv: 2, tag });
       if (!r) return null;
       const l0 = r.lines[0], l1 = r.lines[1];
       ev[i] = white(scoreCp(l0), turn);
@@ -103,6 +106,7 @@ export async function analyseGame(g, onProgress, tag = 'rev') {
   }
   const rv = classify(g, plies, ev, best, pv, gap);
   rv.depth = depth;
+  rv.engine = eng.kind;
   g.review = rv;
   g.reviewed = Date.now();
   buildPersonal(g, plies, rv);
@@ -152,7 +156,24 @@ function classify(g, plies, ev, best, pv, gap) {
     }
     cls[i] = c;
   }
-  const side = col => { const a = acc.filter((_, i) => plies[i].color === col); return a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0; };
+  // Game accuracy the way Lichess computes it: volatility-weighted mean averaged with the harmonic mean.
+  const wps = ev.map(e => winPct(e));
+  const win = Math.max(2, Math.min(8, Math.floor(N / 10)));
+  const weights = [];
+  for (let i = 0; i < N; i++) {
+    const a = Math.max(0, Math.min(i, wps.length - win)), sl = wps.slice(a, a + win);
+    const m = sl.reduce((x, y) => x + y, 0) / sl.length;
+    const sd = Math.sqrt(sl.reduce((x, y) => x + (y - m) ** 2, 0) / sl.length);
+    weights[i] = Math.max(0.5, Math.min(12, sd));
+  }
+  const side = col => {
+    const idx = acc.map((_, i) => i).filter(i => plies[i].color === col);
+    if (!idx.length) return 0;
+    const wsum = idx.reduce((x, i) => x + weights[i], 0);
+    const wmean = idx.reduce((x, i) => x + acc[i] * weights[i], 0) / wsum;
+    const hmean = idx.length / idx.reduce((x, i) => x + 1 / Math.max(acc[i], 1), 0);
+    return (wmean + hmean) / 2;
+  };
   // Profile facts for the user's side
   const uc = g.color === 'black' ? 'b' : 'w';
   const hung = {}, missed = {}, phase = { opening: [], middlegame: [], endgame: [] };
@@ -350,7 +371,7 @@ export async function reviewView(root, id) {
     $('#rsum').innerHTML = `
       <div class="accs"><div><small>${esc(g.white)}</small><b>${rv.acc.w}%</b><small>accuracy</small></div><div><small>${esc(g.black)}</small><b>${rv.acc.b}%</b><small>accuracy</small></div></div>
       <table class="clstab"><tbody>${ORDER.map(k => `<tr><td>${cw[k] || 0}</td><td><span class="tag" style="--c:${CLS[k].c}">${CLS[k].sym}</span> ${CLS[k].name}</td><td>${cb[k] || 0}</td></tr>`).join('')}</tbody></table>
-      <p class="tiny muted">Grades come from Stockfish at depth ${rv.depth || 12}. <button class="linkbtn" id="reanalyse">Review again</button></p>
+      <p class="tiny muted">Graded by ${esc(rv.engine || 'Stockfish')} at depth ${rv.depth || 12}. <button class="linkbtn" id="reanalyse">Review again</button></p>
       ${keys.length ? `<button class="btn" id="coachgo">Coach me through my ${keys.length} key mistake${keys.length > 1 ? 's' : ''}</button>` : '<p class="callout">No mistakes, misses or blunders from you in this game. Great job!</p>'}`;
     $('#reanalyse').onclick = () => { delete g.review; save(); window.dispatchEvent(new HashChangeEvent('hashchange')); };
     const cg = $('#coachgo'); if (cg) cg.onclick = () => startCoach(keys.map(k => k[1]));
@@ -434,7 +455,7 @@ export async function reviewView(root, id) {
   if (!rv) {
     $('#rsum').innerHTML = '<div class="status">Stockfish is reviewing every move… <b id="rprog">0%</b></div><div class="bar"><i id="rbar" style="width:0"></i></div>';
     setPos(0);
-    rv = await analyseGame(g, (a, b) => { const e = $('#rprog'); if (e) { e.textContent = Math.round(a / b * 100) + '%'; $('#rbar').style.width = (a / b * 100) + '%'; } });
+    rv = await analyseGame(g, (a, b, msg) => { const e = $('#rprog'); if (e) { e.textContent = msg || (Math.round(a / b * 100) + '%'); $('#rbar').style.width = (a / b * 100) + '%'; } });
     if (!rv || !document.body.contains($('#rsum'))) return;
     renderMoves();
   }

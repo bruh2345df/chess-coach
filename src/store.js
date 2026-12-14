@@ -12,6 +12,7 @@ export const DEFAULT_SETTINGS = {
   takebacks: true,
   boardTheme: 'brown',
   analysisDepth: 16,
+  strongEngine: false,
   features: {
     daily: true, puzzles: true, bestmove: true, attack: true, long: true, hanging: true, redo: true,
     bots: true, practice: true, review: true, openings: true, endgames: true, profile: true, progress: true,

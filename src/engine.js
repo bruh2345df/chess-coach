@@ -1,9 +1,5 @@
-// Stockfish (WebAssembly, falls back to asm.js) running in a Web Worker.
-let worker = null, ready = null, kind = '';
-let listener = null;
-const queue = [];
-let running = null;
-
+// Stockfish running in Web Workers. A light engine for play/puzzles, and an optional
+// full-strength engine for game review.
 const SF_BASE = () => new URL('engine/', location.href).href;
 
 function spawn(file, hash = '', ms = 20000) {
@@ -19,33 +15,13 @@ function spawn(file, hash = '', ms = 20000) {
     w.onerror = (e) => fail(e);
     w.onmessage = (e) => {
       const line = typeof e.data === 'string' ? e.data : '';
-      if (line.startsWith('uciok')) {
-        clearTimeout(timer);
-        w.onmessage = (ev) => listener && listener(String(ev.data));
-        w.onerror = null;
-        resolve(w);
-      }
+      if (line.startsWith('uciok')) { clearTimeout(timer); w.onerror = null; resolve(w); }
     };
     w.postMessage('uci');
   });
 }
 
-export function engineReady() {
-  if (!ready) {
-    ready = (async () => {
-      const wasm = SF_BASE() + 'stockfish-19-lite-single.wasm';
-      try { worker = await spawn('stockfish-19-lite-single.js', '#' + encodeURIComponent(wasm), 9000); kind = 'Stockfish 19 (fast)'; }
-      catch (e) { worker = await spawn('stockfish-19-asm.js'); kind = 'Stockfish 19 (compatibility mode)'; }
-      worker.postMessage('setoption name Hash value 32');
-      worker.postMessage('isready');
-      return worker;
-    })();
-  }
-  return ready;
-}
-export const engineKind = () => kind;
-
-function parseInfo(line, turn) {
+function parseInfo(line) {
   const t = line.split(' ');
   const o = {};
   for (let i = 0; i < t.length; i++) {
@@ -58,50 +34,92 @@ function parseInfo(line, turn) {
   return o;
 }
 
-function next() {
-  if (running || !queue.length) return;
-  const job = queue.shift();
-  if (job.cancelled) { job.resolve(null); next(); return; }
-  running = job;
-  const lines = [];
-  listener = (line) => {
-    if (line.startsWith('info') && line.includes(' pv ')) {
-      const o = parseInfo(line);
-      if (o.bound || !o.pv) return;
-      lines[(o.multipv || 1) - 1] = o;
-      if (job.onInfo) job.onInfo(lines.filter(Boolean));
-    } else if (line.startsWith('bestmove')) {
-      running = null;
-      const best = line.split(' ')[1];
-      const res = lines.filter(Boolean).map(l => ({ move: l.pv[0], cp: l.cp, mate: l.mate, pv: l.pv, depth: l.depth }));
-      job.resolve(job.cancelled ? null : { best, lines: res });
-      next();
-    }
+function makeEngine(load) {
+  const E = { worker: null, ready: null, kind: '', queue: [], running: null, listener: null };
+  E.start = () => {
+    if (!E.ready) E.ready = (async () => {
+      const { w, kind, hash } = await load();
+      E.worker = w; E.kind = kind;
+      w.onmessage = (ev) => E.listener && E.listener(String(ev.data));
+      w.postMessage(`setoption name Hash value ${hash || 32}`);
+      w.postMessage('isready');
+      return w;
+    })();
+    return E.ready;
   };
-  const w = worker;
-  w.postMessage('setoption name MultiPV value ' + (job.multipv || 1));
-  w.postMessage('position fen ' + job.fen + (job.moves && job.moves.length ? ' moves ' + job.moves.join(' ') : ''));
-  const go = job.movetime ? `go movetime ${job.movetime}` : job.nodes ? `go nodes ${job.nodes}` : `go depth ${Math.min(job.depth || 12, kind.includes('compat') ? 10 : 99)}`;
-  w.postMessage(go);
+  E.next = () => {
+    if (E.running || !E.queue.length) return;
+    const job = E.queue.shift();
+    if (job.cancelled) { job.resolve(null); E.next(); return; }
+    E.running = job;
+    const lines = [];
+    E.listener = (line) => {
+      if (line.startsWith('info') && line.includes(' pv ')) {
+        const o = parseInfo(line);
+        if (o.bound || !o.pv) return;
+        lines[(o.multipv || 1) - 1] = o;
+        if (job.onInfo) job.onInfo(lines.filter(Boolean));
+      } else if (line.startsWith('bestmove')) {
+        E.running = null;
+        const best = line.split(' ')[1];
+        const res = lines.filter(Boolean).map(l => ({ move: l.pv[0], cp: l.cp, mate: l.mate, pv: l.pv, depth: l.depth }));
+        job.resolve(job.cancelled ? null : { best, lines: res });
+        E.next();
+      }
+    };
+    const w = E.worker;
+    w.postMessage('setoption name MultiPV value ' + (job.multipv || 1));
+    w.postMessage('position fen ' + job.fen + (job.moves && job.moves.length ? ' moves ' + job.moves.join(' ') : ''));
+    const d = Math.min(job.depth || 12, E.kind.includes('compat') ? 10 : 99);
+    w.postMessage(job.movetime ? `go movetime ${job.movetime}` : job.nodes ? `go nodes ${job.nodes}` : `go depth ${d}`);
+  };
+  E.analyse = async (fen, opts = {}) => {
+    await E.start();
+    return new Promise((resolve) => {
+      const job = { fen, ...opts, resolve };
+      if (opts.urgent) E.queue.unshift(job); else E.queue.push(job);
+      E.next();
+    });
+  };
+  E.cancel = (tag) => {
+    for (const j of E.queue) if (!tag || j.tag === tag) j.cancelled = true;
+    if (E.running && (!tag || E.running.tag === tag)) { E.running.cancelled = true; E.worker && E.worker.postMessage('stop'); }
+  };
+  return E;
 }
 
-// analyse(fen, {depth, movetime, multipv, tag}) -> {best, lines:[{move, cp, mate, pv}]} (scores from side to move)
-export async function analyse(fen, opts = {}) {
-  await engineReady();
-  return new Promise((resolve) => {
-    const job = { fen, ...opts, resolve };
-    if (opts.urgent) queue.unshift(job); else queue.push(job);
-    next();
-  });
-}
+const light = makeEngine(async () => {
+  try {
+    const wasm = SF_BASE() + 'stockfish-19-lite-single.wasm';
+    return { w: await spawn('stockfish-19-lite-single.js', '#' + encodeURIComponent(wasm), 9000), kind: 'Stockfish 19 lite (fast)' };
+  } catch (e) {
+    return { w: await spawn('stockfish-19-asm.js'), kind: 'Stockfish 19 (compatibility mode)' };
+  }
+});
 
-// Cancel queued (and stop running) jobs with this tag.
-export function cancel(tag) {
-  for (const j of queue) if (!tag || j.tag === tag) j.cancelled = true;
-  if (running && (!tag || running.tag === tag)) { running.cancelled = true; worker && worker.postMessage('stop'); }
-}
+// Full-strength Stockfish (about 95 MB, downloaded once and then cached by the browser).
+const strong = makeEngine(async () => {
+  const wasm = SF_BASE() + 'stockfish-19-single.wasm';
+  return { w: await spawn('stockfish-19-single.js', '#' + encodeURIComponent(wasm), 600000), kind: 'Stockfish 19 full strength', hash: 64 };
+});
+let strongFailed = false;
 
-export function newGame() { if (worker) { worker.postMessage('ucinewgame'); worker.postMessage('isready'); } }
+export const engineReady = () => light.start();
+export const engineKind = () => light.kind;
+export const analyse = (fen, opts) => light.analyse(fen, opts);
+export function cancel(tag) { light.cancel(tag); strong.cancel(tag); }
+export function newGame() { if (light.worker) { light.worker.postMessage('ucinewgame'); light.worker.postMessage('isready'); } }
+
+// For game review: the full engine when switched on in Settings, otherwise the light one.
+export async function reviewEngine(useStrong) {
+  if (useStrong && !strongFailed) {
+    try { await strong.start(); return { analyse: strong.analyse, kind: strong.kind }; }
+    catch (e) { strongFailed = true; }
+  }
+  await light.start();
+  return { analyse: light.analyse, kind: light.kind };
+}
+export const strongLoaded = () => !!strong.worker;
 
 // ---- Score helpers ----
 export function scoreCp(line) {

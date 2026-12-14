@@ -13,7 +13,7 @@ for (const f of ['chessground.base.css', 'chessground.brown.css', 'chessground.c
 cp(`${cg}/dist/chessground.min.js`, 'lib/chessground.min.js');
 cp('node_modules/chess.js/dist/esm/chess.js', 'lib/chess.js');
 const sf = 'node_modules/stockfish/bin';
-for (const f of ['stockfish-19-lite-single.js', 'stockfish-19-lite-single.wasm', 'stockfish-19-asm.js']) cp(`${sf}/${f}`, `engine/${f}`);
+for (const f of ['stockfish-19-lite-single.js', 'stockfish-19-lite-single.wasm', 'stockfish-19-asm.js', 'stockfish-19-single.js', 'stockfish-19-single.wasm']) cp(`${sf}/${f}`, `engine/${f}`);
 cp('node_modules/stockfish/Copying.txt', 'engine/Copying.txt');
 fs.writeFileSync(`${out}/.nojekyll`, '');
 await build({
