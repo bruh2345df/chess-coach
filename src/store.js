@@ -11,7 +11,7 @@ export const DEFAULT_SETTINGS = {
   autoQueen: false,
   takebacks: true,
   boardTheme: 'brown',
-  analysisDepth: 12,
+  analysisDepth: 16,
   features: {
     daily: true, puzzles: true, bestmove: true, attack: true, long: true, hanging: true, redo: true,
     bots: true, practice: true, review: true, openings: true, endgames: true, profile: true, progress: true,
@@ -21,7 +21,7 @@ export const DEFAULT_SETTINGS = {
 
 function fresh() {
   return {
-    v: 1,
+    v: 2,
     created: Date.now(),
     settings: structuredClone(DEFAULT_SETTINGS),
     pz: { rating: 400, rd: 300, solved: 0, failed: 0, streak: 0, best: 400, history: [], themes: {}, seen: [] },
@@ -52,6 +52,8 @@ try {
   const raw = localStorage.getItem(KEY);
   if (raw) state = merge(fresh(), JSON.parse(raw));
 } catch (e) { /* storage unavailable */ }
+// v2: deeper default review depth
+if ((state.v || 1) < 2) { if (state.settings.analysisDepth < 16) state.settings.analysisDepth = 16; state.v = 2; }
 
 export const S = () => state;
 let saveTimer = null;

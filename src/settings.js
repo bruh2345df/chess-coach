@@ -45,7 +45,7 @@ export function settingsView(root) {
     </div>
     <div class="togs">${[['opening', 'One opening line'], ['endgame', 'One endgame drill'], ['bot', 'One bot game']].map(([k, l]) => tog(k, st.plan[k], l, '', 'data-plan')).join('')}</div>
     <h2>Engine</h2>
-    <label>Review depth <select id="depth">${[[10, 'Fast'], [12, 'Normal'], [14, 'Deep'], [16, 'Deepest (slow)']].map(([v, l]) => `<option value="${v}" ${st.analysisDepth === v ? 'selected' : ''}>${l} (depth ${v})</option>`).join('')}</select></label>
+    <label>Review depth <select id="depth">${[[12, 'Fast'], [16, 'Normal'], [18, 'Deep'], [20, 'Deepest (slow)']].map(([v, l]) => `<option value="${v}" ${st.analysisDepth === v ? 'selected' : ''}>${l} (depth ${v})</option>`).join('')}</select></label>
     <p class="tiny muted">Engine: ${esc(engineKind() || 'loads when first needed')}. Everything runs in your browser.</p>
     <h2>Your data</h2>
     <p class="muted">Your progress is saved only in this browser, on this device. Nothing is sent anywhere. Copy a backup to move it to another browser or device.</p>

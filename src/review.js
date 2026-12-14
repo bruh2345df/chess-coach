@@ -80,7 +80,7 @@ const white = (cp, turn) => (turn === 'w' ? cp : -cp);
 
 export async function analyseGame(g, onProgress, tag = 'rev') {
   const plies = plyList(g);
-  const depth = S().settings.analysisDepth || 12;
+  const depth = S().settings.analysisDepth || 16;
   const N = plies.length;
   const ev = [], best = [], pv = [], gap = [];
   for (let i = 0; i <= N; i++) {
@@ -102,6 +102,7 @@ export async function analyseGame(g, onProgress, tag = 'rev') {
     onProgress && onProgress(i + 1, N + 1);
   }
   const rv = classify(g, plies, ev, best, pv, gap);
+  rv.depth = depth;
   g.review = rv;
   g.reviewed = Date.now();
   buildPersonal(g, plies, rv);
@@ -132,12 +133,13 @@ function classify(g, plies, ev, best, pv, gap) {
     acc[i] = Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * l) - 3.1669));
     let c;
     if (i < 24 && isBook(p.after) && l < 6) c = 'book';
-    else if (p.uci === best[i] || l < 0.6) {
+    else if (p.uci === best[i]) {
+      // Only the engine's top move counts as Best (like chess.com); equal alternatives are Excellent.
       c = 'best';
       const f = moveFacts(p.before, p.uci);
-      const sac = f && (f.hangs || (f.captured && VAL[f.captured] + 2 <= VAL[p.piece] && f.hangs));
-      if (sac && p.piece !== 'p' && wa > 45 && wb < 97) c = 'brilliant';
-      else if (gap[i] >= 12 && wb > 15 && wb < 92 && p.uci === best[i]) c = 'great';
+      const trade = f && f.captured && VAL[f.captured] >= VAL[p.piece];
+      if (f && f.hangs && !trade && p.piece !== 'p' && wa >= 50 && wb < 90) c = 'brilliant';
+      else if (gap[i] >= 20 && wb > 20 && wb < 85) c = 'great';
     } else if (l < 2) c = 'excellent';
     else if (l < 5) c = 'good';
     else if (l < 10) c = 'inaccuracy';
@@ -348,7 +350,9 @@ export async function reviewView(root, id) {
     $('#rsum').innerHTML = `
       <div class="accs"><div><small>${esc(g.white)}</small><b>${rv.acc.w}%</b><small>accuracy</small></div><div><small>${esc(g.black)}</small><b>${rv.acc.b}%</b><small>accuracy</small></div></div>
       <table class="clstab"><tbody>${ORDER.map(k => `<tr><td>${cw[k] || 0}</td><td><span class="tag" style="--c:${CLS[k].c}">${CLS[k].sym}</span> ${CLS[k].name}</td><td>${cb[k] || 0}</td></tr>`).join('')}</tbody></table>
+      <p class="tiny muted">Grades come from Stockfish at depth ${rv.depth || 12}. <button class="linkbtn" id="reanalyse">Review again</button></p>
       ${keys.length ? `<button class="btn" id="coachgo">Coach me through my ${keys.length} key mistake${keys.length > 1 ? 's' : ''}</button>` : '<p class="callout">No mistakes, misses or blunders from you in this game. Great job!</p>'}`;
+    $('#reanalyse').onclick = () => { delete g.review; save(); window.dispatchEvent(new HashChangeEvent('hashchange')); };
     const cg = $('#coachgo'); if (cg) cg.onclick = () => startCoach(keys.map(k => k[1]));
   }
 
